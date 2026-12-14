@@ -1,8 +1,7 @@
 """
 Name: George Manavazian
-Section: CS250-5
+Section: CS230-5
 Dataset: Inside Airbnb, Cambridge MA listings (airbnb_camb_listings.csv and reviews (airbnb_camb_reviews.csv)
-App URL: [ADD STREAMLIT CLOUD URL AFTER DEPLOYING]
 
 Description: An interactive Streamlit app for a visitor choosing where to stay in
 Cambridge, MA. Four tabs walk the user through setting a budget, picking a room
@@ -55,11 +54,13 @@ def load_data():
 
 @st.cache_data
 def load_reviews():
+    #treat the date column as real dates not plain text
     return pd.read_csv("airbnb_camb_reviews.csv", parse_dates=["date"])
 
 
 st.title("Cambridge Airbnb Explorer")
 
+# If the file is missing or can't be read, show an error message and stop the app
 try:
     df = load_data()
     reviews = load_reviews()
@@ -96,15 +97,18 @@ tab1, tab2, tab3, tab4 = st.tabs([
 # ---------- TAB 1: BUDGET ----------
 with tab1:
     st.header("Step 1: What's your budget?")
-
+    
+    # Draw a slider with two handles and save what the user picks as price_range
     price_range = st.slider(
         "Price per night ($)",
         min_value=0,
         max_value=1000,
         value=(100, 300),
     )
-
+    
+    # Keep only the listings whose price is at least the low handle and at most the high handle
     in_budget = df[(df["price"] >= price_range[0]) & (df["price"] <= price_range[1])]
+    # Calculate what percent of all listings are in budget
     share_in_budget = len(in_budget) / len(df) * 100
 
     col1, col2, col3 = st.columns(3)
@@ -124,12 +128,16 @@ with tab1:
 
     st.subheader("Where does your budget sit?")
 
-    # Only prices up to $1,000 are drawn, to match the slider.
+
+    # Take just the price column for listings that cost $1,000 or less
     prices = df[df["price"] <= 1000]["price"]
 
+    # Get a blank styled chart with these two labels
     fig_price, ax_price = make_chart("Price per night ($)", "Number of listings")
 
+    # Draw bars showing how many listings fall in each $50 price bucket in grey
     ax_price.hist(prices, bins=range(0, 1050, 50), color="#8a8f98")
+    # Paint a see-through red band over the user's chosen price range. This creates the effect of highlighting the user's budget range on the chart
     ax_price.axvspan(price_range[0], price_range[1], color="#FF5A5F", alpha=0.35, label="Your budget")
 
     ax_price.legend(frameon=False)
@@ -147,10 +155,13 @@ with tab2:
 
     room_options = ["Entire home/apt", "Private room"]
 
-    # One card per room type, showing what your budget gets you.
+    # showing what your budget gets you
     col_a, col_b = st.columns(2)
+    # Go through the two spaces and the two room types together one pair at a time
     for column, room in zip([col_a, col_b], room_options):
+        # Keep the in-budget listings that are this room type
         of_this_type = in_budget[in_budget["room_type"] == room]
+        # Show a card with the room type name and how many listings it has
         column.metric(room, f"{len(of_this_type)} listings")
 
     #[LIST_COMP] Revise / Rewrite 
@@ -159,25 +170,33 @@ with tab2:
     # Example: if the user unticks Entire home/apt, then room_types becomes only Private room.
     room_types = [room for room in room_options if st.checkbox(room, value=True)]
 
+    # Keep the in-budget listings whose room type is one of the ticked ones 
     matches = in_budget[in_budget["room_type"].isin(room_types)]
 
+    # If the user ticked nothing
     if len(room_types) == 0:
+        # show yellow message asking them to tick something.
         st.warning("Pick at least one room type to see listings.")
+    # Otherwise if nothing fits the budget and room type
     elif matches.empty:
-        st.info("No listings match your price range and room type. Go back to Step 1 and widen your budget.")
+        #show a message telling them to widen their budget.
+        st.warning("No listings match your price range and room type. Go back to Step 1 and widen your budget.")
     else:
-        st.subheader("Which neighbourhoods cost the most?")
 
+        # Take ALL listings that are the ticked room types
         right_room = df[df["room_type"].isin(room_types)]
+        # Sort them into neighbourhood piles and average each pile's price abd make it a whole number
         by_area = right_room.groupby("neighbourhood")["price"].mean().round(0).astype(int)
+        # Turn the neighbourhood names from labels into a normal column
         by_area = by_area.reset_index()
         by_area.columns = ["Neighbourhood", "Average price ($)"]
 
         fig, ax = make_chart("Average price per night ($)", "Neighbourhood")
 
+        # Sort the neighbourhoods from cheapest to priciest so the priciest ends up on top
         chart_data = by_area.sort_values("Average price ($)")
         ax.barh(chart_data["Neighbourhood"], chart_data["Average price ($)"], color="#FF5A5F")
-
+        
         ax.set_title("Average Nightly Price by Neighbourhood")
 
         st.pyplot(fig)
@@ -190,33 +209,45 @@ with tab2:
 with tab3:
     st.header("Step 3: Which places are best reviewed?")
 
+    # Draw a slider and save the number of reviews the user wants at minimum
     min_reviews = st.slider("Minimum number of reviews", 0, 300, 50)
+    # Draw a slider and save the fewest open days a year the user will accept
     min_days = st.slider("Minimum days available per year", 0, 365, 100)
     st.caption(
-        "Reviews are a rough sign that guests liked a place, but a new listing may have few reviews "
-        "simply because it is new."
+        "Reviews are a rough sign that guests liked a place, but a new listing may have few reviews "  
+        "simply because it is new."                                                                     
     )
-
+    
+    # Start from the listings that fit budget and room type and keep only the ones that also pass both rules below
     well_reviewed = matches[
         (matches["number_of_reviews"] >= min_reviews)
         & (matches["availability_365"] >= min_days)
     ]
-
+    
+    # Sort those by review count and keep only the top 10
     top_ten = well_reviewed.sort_values("number_of_reviews", ascending=False).head(10)
 
+    # If no listings passed the rules
     if well_reviewed.empty:
+        # show a message telling the user to loosen them
         st.info("No listings pass those filters. Try lowering the sliders, or widen your budget in Step 1.")
     else:
         st.header("Top 10")
+        # show a table of the top 10 with just these columns
         st.dataframe(top_ten[["name", "neighbourhood", "price", "number_of_reviews", "availability_365"]])
 
     st.subheader("What's the busiest time of year?")
 
+    # Keep only reviews written on or after September 1 2024
     recent = reviews[reviews["date"] >= "2024-09-01"]
 
+    # Keep only the reviews that belong to listings that passed the rules
     mine = recent[recent["listing_id"].isin(well_reviewed["id"])]
 
+    # Make a list of every month from Sep 2024 to Aug 2026
     all_months = pd.period_range("2024-09", "2026-08", freq="M")
+    
+    # Turn each review date into its month and count the reviews per month and put 0 for months with none
     by_month = mine.groupby(mine["date"].dt.to_period("M")).size().reindex(all_months, fill_value=0)
 
     fig2, ax2 = make_chart("Date", "Number of reviews")
@@ -238,37 +269,46 @@ with tab3:
 with tab4:
     st.header("Your perfect spots!")
 
+    # If no listings passed all the rules
     if well_reviewed.empty:
+        # show a message telling the user to loosen their filters.
         st.info("Nothing to show yet. Loosen your filters in Steps 1 to 3.")
     else:
+        # Sort the passing listings by review count and keep only the top 25
         top_25 = well_reviewed.sort_values("number_of_reviews", ascending=False).head(25)
 
+        # Say how many listings fit and that these are the 25 with the most reviewsa
         st.write(f"Out of {len(well_reviewed)} listings that fit, here are the 25 with the most reviews:")
+        # Show a table of the top 25 with just these columns
         st.dataframe(top_25[["name", "neighbourhood", "room_type", "price", "minimum_nights", "number_of_reviews"]])
 
         st.subheader("Where they are")
 
+        # Describe the dots on the map
         dots = pdk.Layer(
-            "ScatterplotLayer",
-            data=top_25,
-            get_position=["longitude", "latitude"],
-            get_radius=25,
-            radius_min_pixels=5,
-            radius_max_pixels=10,
-            get_fill_color=[255, 90, 95, 160],
-            pickable=True,
+            "ScatterplotLayer",                      
+            data=top_25,                             # Use the top 25 listings as the dots
+            get_position=["longitude", "latitude"],  # Where to put each dot (longitude first, then latitude)
+            get_radius=25,                           # Dot size in meters
+            radius_min_pixels=5,                     # dot smaller than 5 pixels
+            radius_max_pixels=10,                    # dot bigger than 10 pixels
+            get_fill_color=[255, 90, 95, 160],       # Dot color
+            pickable=True,                           # Let the mouse hover over dots to show the tooltip
         )
 
+        # Describe where the map starts
         view = pdk.ViewState(
-            latitude=42.3736,
-            longitude=-71.1097,
-            zoom=12,
+            latitude=42.3736,    # the middle of Cambridge
+            longitude=-71.1097,  
+            zoom=12,             
         )
 
+        # Draw the map on the page
         st.pydeck_chart(
-            pdk.Deck(
-                layers=[dots],
-                initial_view_state=view,
+            pdk.Deck(                                # Build the map from the pieces below
+                layers=[dots],                       # Put our dots layer on the map
+                initial_view_state=view,             # Start the camera where we said
+                # The hover box text: name, price, room type, and review count, one per line
                 tooltip={"text": "{name}\n${price} per night\n{room_type}\n{number_of_reviews} reviews"},
             )
         )
